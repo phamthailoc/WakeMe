@@ -1,0 +1,5 @@
+/local/
+*.exe
+*.exe.backup-*
+*.lnk
+*.pdb
