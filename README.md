@@ -2,6 +2,8 @@
 
 Hẹn giờ đánh thức laptop Windows từ Sleep hoặc Hibernate khi cắm sạc.
 
+![Giao diện WakeMe với hai mục hẹn một lần và hằng ngày](docs/wakeme.png)
+
 ## Chạy nhanh trên Windows
 
 1. Clone repo hoặc chọn **Code → Download ZIP** trên GitHub và giải nén.
