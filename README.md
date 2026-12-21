@@ -1,8 +1,23 @@
 # WakeMe
 
-WakeMe giúp bạn hẹn đánh thức laptop Windows từ Sleep hoặc Hibernate và giữ máy thức khi cắm sạc.
+WakeMe hẹn đánh thức laptop Windows từ Sleep hoặc Hibernate và giúp máy hoạt động khi bạn không thao tác.
 
-![Giao diện WakeMe với Quick Wake, Daily schedule và Keep awake](docs/wakeme.png)
+**Cắm sạc để máy tự thức hoặc giữ máy thức. Khi dùng pin, bạn vẫn có thể mở app, chỉnh giờ và bật/tắt lịch.** Máy chỉ cần nhận nguồn điện ngoài, kể cả khi pin đã đầy hoặc đang giới hạn mức sạc.
+
+## Cắm sạc và dùng pin
+
+| Chức năng | Cắm sạc | Dùng pin |
+| --- | --- | --- |
+| Quick Wake | Vào Sleep ngay, hẹn thức sau 1 phút. Giữ sạc kết nối đến khi máy thức. | Nút bị khóa. |
+| Daily schedule | Khi lịch bật, máy có thể thức từ Sleep hoặc Hibernate vào giờ đã chọn. | Vẫn lưu giờ và bật/tắt được. Windows không cho tác vụ chạy bằng pin. |
+| Keep awake | Ngăn Sleep do không hoạt động khi app đang chạy. Màn hình vẫn có thể tắt. | Không bật được. Rút sạc sẽ dừng chế độ này. Cắm lại cần bật lại bằng tay. |
+| Mở Task Scheduler | Dùng được. | Dùng được. |
+
+**On** ở dòng **Daily schedule** cho biết lịch đang bật. Hãy cắm sạc trước khi cho máy ngủ và giữ kết nối đến giờ hẹn. Nếu đã lỡ giờ, đừng trông chờ máy tự thức ngay khi cắm lại. Bạn có thể đóng WakeMe sau khi lưu lịch, nhưng phải giữ app mở hoặc thu nhỏ nếu dùng **Keep awake**.
+
+| Cắm sạc | Dùng pin (mô phỏng) |
+| --- | --- |
+| ![WakeMe khi cắm sạc](docs/wakeme.png) | ![WakeMe khi dùng pin, chỉ có thể chỉnh lịch và mở Task Scheduler](docs/battery.png) |
 
 ## Chạy nhanh trên Windows
 
@@ -28,7 +43,7 @@ Trong **One-time wake**, bấm **Quick Wake** một lần để hẹn thức sau
 
 ## Kiểm tra trước khi dùng từ xa
 
-- Nhấn **Win + R**, nhập `powercfg.cpl`. Vào **Change plan settings → Change advanced power settings → Sleep → Allow wake timers**. Nếu có mục này, đặt **Plugged in** thành **Enable**.
+- Nhấn **Win + R**, nhập `powercfg.cpl`. Vào **Change plan settings → Change advanced power settings → Sleep → Allow wake timers**. Nếu có mục này, đặt **Plugged in** thành **Enable**. Có thể giữ **On battery** ở **Disable**. WakeMe không tự đổi hai cài đặt này.
 - Cắm sạc, giữ phiên Windows đăng nhập và thử **Quick Wake** khi ở cạnh máy. Để thử Hibernate, dùng lịch hằng ngày rồi chọn Hibernate thủ công.
 - Sau khi chạy, lịch một lần có thể vẫn hiện trong thư viện. Không cần xóa. WakeMe dùng lại nó cho lần hẹn sau. Hai lịch này không bật máy từ Shutdown.
 
@@ -47,7 +62,7 @@ Mở PowerShell trong thư mục dự án và chạy từng dòng sau để biê
 
 ## Phụ lục · Tạo lịch thủ công (tùy chọn)
 
-Bỏ qua phần này nếu bạn chạy app bình thường. Hai cách thủ công dưới đây tạo lịch hằng ngày **đang bật** nếu lịch chưa tồn tại.
+Bỏ qua phần này nếu bạn chạy app bình thường. Cả hai tác vụ đều yêu cầu nguồn điện ngoài. Hai cách thủ công dưới đây tạo lịch hằng ngày **đang bật** nếu lịch chưa tồn tại.
 
 ### Cách 1 · Dán lệnh vào Windows PowerShell
 
