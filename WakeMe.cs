@@ -217,7 +217,7 @@ class WakeForm : Form {
     [DllImport("kernel32.dll")]
     static extern uint SetThreadExecutionState(uint flags);
     readonly WakeSwitch keepSwitch=new WakeSwitch();
-    Label keepInfo,powerInfo;
+    Label keepInfo;
     bool keepingAwake;
     void Keep(bool start){
         if(start && SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online)return;
@@ -234,7 +234,7 @@ class WakeForm : Form {
         if(keepingAwake&&!ac){Keep(false);return;}
         keepSwitch.Enabled=ac;
         keepSwitch.Checked=keepingAwake;
-        keepInfo.Text="";
+        keepInfo.Text=ac?"":"Plug in";
     }
     [DllImport("powrprof.dll")]
     static extern uint PowerGetActiveScheme(IntPtr root,out IntPtr scheme);
@@ -283,7 +283,7 @@ class WakeForm : Form {
         Text="WakeMe";StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",15,FontStyle.Regular,GraphicsUnit.Pixel);
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(440,218);BackColor=Color.White;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+        ClientSize=new Size(440,184);BackColor=Color.White;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         var title=Line("One-time wake",18,26,true);
         title.Width=202;
@@ -316,10 +316,6 @@ class WakeForm : Form {
         keepSwitch.ForeColor=ink;
         keepSwitch.Click+=(s,e)=>Keep(!keepingAwake);
         Controls.Add(keepSwitch);
-        Divider(184);
-        powerInfo=Line("",188,25);
-        powerInfo.Font=new Font("Segoe UI",13,GraphicsUnit.Pixel);
-        powerInfo.AccessibleName="Power source and availability";
         UpdateKeep();
         FormClosed+=(s,e)=>{timer.Stop();if(keepingAwake)SetThreadExecutionState(0x80000000u);};
 
@@ -330,10 +326,9 @@ class WakeForm : Form {
         scheduler.Font=new Font("Segoe MDL2 Assets",19,GraphicsUnit.Pixel);
         scheduler.AccessibleName="Open Task Scheduler";
         var tip=new ToolTip();
-        tip.SetToolTip(timeButton,"Edit the schedule on battery or AC. Stay plugged in for wake-up.");
-        tip.SetToolTip(toggleDaily,"On means scheduled. Wake-up requires AC power.");
-        tip.SetToolTip(setOnce,"Sleep now and schedule a wake in 1 minute. Keep the charger connected.");
-        tip.SetToolTip(keepSwitch,"AC only. Unplugging, turning this off or closing WakeMe ends Keep awake.");
+        tip.SetToolTip(timeButton,"Change daily wake time");
+        tip.SetToolTip(setOnce,"Sleep now and automatically wake up in 1 minute.");
+        tip.SetToolTip(keepSwitch,"Stay awake until you turn this off, unplug or exit WakeMe.");
         tip.SetToolTip(scheduler,scheduler.AccessibleName);
         Disposed+=(s,e)=>tip.Dispose();
         Activated+=(s,e)=>{RefreshTask();RefreshClock();};
@@ -347,13 +342,9 @@ class WakeForm : Form {
     }
     void UpdateOnce(){
         bool ac=SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Online;
-        powerInfo.Text=ac?"Plugged in  ·  Wake and Keep awake require AC power.":
-            SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Offline?
-            "On battery  ·  You can edit schedules. Plug in to wake.":
-            "Power unknown  ·  Connect AC power to use WakeMe.";
         setOnce.Enabled=onceOk&&ac&&!active.HasValue&&!keepingAwake;
         onceInfo.Text=!onceOk?"Schedule unavailable":active.HasValue?"Wake at "+active.Value.ToString("HH:mm:ss"):
-            keepingAwake?"Keep awake is on":
+            !ac?"Plug in to use sleep":keepingAwake?"Keep awake is on":
             "";
     }
     void RefreshTask(){
