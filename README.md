@@ -1,8 +1,8 @@
 # WakeMe
 
-Hẹn giờ đánh thức laptop Windows từ Sleep hoặc Hibernate khi cắm sạc.
+WakeMe giúp bạn hẹn đánh thức laptop Windows từ Sleep hoặc Hibernate và giữ máy thức khi cắm sạc.
 
-![Giao diện WakeMe với hai mục hẹn một lần và hằng ngày](docs/wakeme.png)
+![Giao diện WakeMe với Quick Wake, Daily schedule và Keep awake](docs/wakeme.png)
 
 ## Chạy nhanh trên Windows
 
@@ -10,17 +10,26 @@ Hẹn giờ đánh thức laptop Windows từ Sleep hoặc Hibernate khi cắm s
 2. Mở thư mục chứa mã nguồn rồi nhấp đúp **Run.cmd**. Script biên dịch WakeMe bằng .NET Framework 4.x có trên máy và mở app. Không cần Visual Studio. Nếu thiếu trình biên dịch, kiểm tra .NET Framework 4.x.
 3. Từ lần sau, mở **WakeMe.exe**. Sau khi cập nhật mã nguồn, đóng app rồi chạy **Run.cmd** lần nữa.
 
-Lần đầu mở, app tự tạo các tác vụ còn thiếu trong **Task Scheduler Library** của tài khoản Windows hiện tại. App giữ nguyên các lịch đã có. Nếu lịch hằng ngày đang tắt, bấm **Bật lịch** trước khi chỉnh giờ.
+Lần đầu mở, app tự tạo các tác vụ còn thiếu trong **Task Scheduler Library** của tài khoản Windows hiện tại. App giữ nguyên các lịch đã có. Bạn có thể chỉnh giờ khi lịch đang tắt. Bật công tắc **Daily schedule** để sử dụng.
 
 | Tác vụ | Khi mới tạo | Trong WakeMe |
 | --- | --- | --- |
-| `AutoWake_Once_me` | Chưa có giờ hẹn | Nhập số phút rồi bấm **Đặt hẹn** hoặc **Hủy hẹn** |
-| `AutoWake_Daily_me` | Tắt, giờ mặc định 10:00 | Chọn giờ rồi bấm **Lưu giờ**, hoặc chọn **Tắt lịch** / **Bật lịch** |
+| `AutoWake_Once_me` | Chưa có giờ hẹn | Bấm **Quick Wake** để Sleep và hẹn thức sau 1 phút |
+| `AutoWake_Daily_me` | Tắt, giờ mặc định 08:00 | Bấm vào giờ để chỉnh và chọn **Save** |
+
+## Quick Wake
+
+Trong **One-time wake**, bấm **Quick Wake** một lần để hẹn thức sau 1 phút. App xác nhận lịch với Windows, hiện giờ hẹn và chuyển sang Sleep ngay. Lưu công việc trước khi bấm. Cần cắm sạc, bật bộ hẹn giờ đánh thức, dừng Keep Awake và không có lịch một lần đang chờ. Bạn có thể để nắp mở hoặc gập nắp khi máy đã Sleep. Giờ thức thực tế phụ thuộc vào máy.
+
+## Hẹn giờ và giữ máy thức
+
+- **Daily schedule** — bấm vào giờ hiện tại, chọn giờ và phút rồi bấm **Save** để thay thế giờ cũ. **Cancel** giữ nguyên lịch. Bật hoặc tắt bằng công tắc bên phải. Nếu đã có nhiều giờ từ bản cũ, hãy quản lý chúng trong Task Scheduler.
+- **Keep awake** — khi cắm sạc, bật công tắc để giữ máy thức không giới hạn thời gian. Có thể thu nhỏ app. Máy vẫn được phép tắt màn hình. Tắt công tắc, rút sạc hoặc đóng app sẽ trả quyền quản lý giấc ngủ cho Windows. Tính năng này không tự chạy theo lịch và không ngăn thao tác gập nắp để ngủ hoặc Hibernate thủ công.
 
 ## Kiểm tra trước khi dùng từ xa
 
 - Nhấn **Win + R**, nhập `powercfg.cpl`. Vào **Change plan settings → Change advanced power settings → Sleep → Allow wake timers**. Nếu có mục này, đặt **Plugged in** thành **Enable**.
-- Cắm sạc, giữ phiên Windows đăng nhập và thử **Đặt hẹn** sau 3 phút. Bạn có thể đóng app rồi chọn Sleep hoặc Hibernate. Thử riêng từng chế độ trước khi dùng từ xa vì khả năng đánh thức tùy máy.
+- Cắm sạc, giữ phiên Windows đăng nhập và thử **Quick Wake** khi ở cạnh máy. Để thử Hibernate, dùng lịch hằng ngày rồi chọn Hibernate thủ công.
 - Sau khi chạy, lịch một lần có thể vẫn hiện trong thư viện. Không cần xóa. WakeMe dùng lại nó cho lần hẹn sau. Hai lịch này không bật máy từ Shutdown.
 
 ## Mã nguồn và cách chạy
@@ -42,12 +51,12 @@ Bỏ qua phần này nếu bạn chạy app bình thường. Hai cách thủ cô
 
 ### Cách 1 · Dán lệnh vào Windows PowerShell
 
-Đăng nhập bằng tài khoản Windows sẽ dùng WakeMe. Mở **Windows PowerShell**, sao chép cả khối dưới đây rồi nhấn Enter. Có thể đổi `10:00` trước khi chạy. Lệnh bỏ qua tác vụ đã tồn tại, kể cả lịch đang tắt.
+Đăng nhập bằng tài khoản Windows sẽ dùng WakeMe. Mở **Windows PowerShell**, sao chép cả khối dưới đây rồi nhấn Enter. Có thể đổi `08:00` trước khi chạy. Lệnh bỏ qua tác vụ đã tồn tại, kể cả lịch đang tắt.
 
 ```powershell
 & {
     $ErrorActionPreference = 'Stop'
-    $hour = '10:00'
+    $hour = '08:00'
     $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
     $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\cmd.exe" -Argument '/d /c exit 0'
@@ -76,7 +85,7 @@ Bỏ qua phần này nếu bạn chạy app bình thường. Hai cách thủ cô
 6. Trong **Conditions**, chọn **Start the task only if the computer is on AC power**, **Stop if the computer switches to battery power** và **Wake the computer to run this task**. Bỏ các điều kiện Idle và Network. Nhấn **OK**.
 7. Quay lại WakeMe để xem giờ đã lưu. Nếu danh sách trong Task Scheduler chưa cập nhật, nhấn **F5**.
 
-Nếu muốn tạo cả lịch một lần bằng tay, dùng **Create Task…** với tên `AutoWake_Once_me`. Sao chép chính xác dòng dưới vào **Description**, để trống **Triggers** và dùng cùng thiết lập General, Actions, Conditions như trên. WakeMe sẽ thêm giờ chạy khi bạn bấm **Đặt hẹn**.
+Nếu muốn tạo cả lịch một lần bằng tay, dùng **Create Task…** với tên `AutoWake_Once_me`. Sao chép chính xác dòng dưới vào **Description**, để trống **Triggers** và dùng cùng thiết lập General, Actions, Conditions như trên. WakeMe sẽ thêm giờ chạy khi bạn bấm **Quick Wake**.
 
 ```text
 WakeMe | One-time wake for current user | AC only

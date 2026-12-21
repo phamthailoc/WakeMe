@@ -1,3 +1,5 @@
+using System.Linq;
+using Schedule = System.Collections.Generic.SortedDictionary<string,bool>;
 using System;
 using System.Drawing;
 using System.Globalization;
@@ -28,46 +30,78 @@ public static class WakeTask {
     static dynamic Find() {
         dynamic task=Lookup(Name);
         if (task!=null && (string)task.Definition.RegistrationInfo.Description != Marker)
-            throw new InvalidOperationException("Đã có tác vụ khác trùng tên. WakeMe sẽ không ghi đè.");
+            throw new InvalidOperationException("Another task already uses this name. WakeMe will leave it unchanged.");
         return task;
     }
     static dynamic DailyTask() {
         dynamic task=Lookup(DailyName);
-        if(task==null) throw new InvalidOperationException("Không tìm thấy "+DailyName);
+        if(task==null) throw new InvalidOperationException("Task not found: "+DailyName);
         dynamic d=task.Definition;
         string owner=d.Principal.UserId;
-        if(d.Triggers.Count!=1 || d.Triggers[1].Type!=2 ||
-           d.Triggers[1].DaysInterval!=1 || !d.Triggers[1].Enabled ||
+        for(int i=1;i<=d.Triggers.Count;i++){
+            dynamic t=d.Triggers[i];
+            if(t.Type!=2 || t.DaysInterval!=1 || !string.IsNullOrEmpty((string)t.EndBoundary) ||
+               !string.IsNullOrEmpty((string)t.Repetition.Interval))
+                throw new InvalidOperationException("Only daily triggers are supported.");
+        }
+        if(d.Triggers.Count<1 ||
            !d.Settings.WakeToRun || !d.Settings.DisallowStartIfOnBatteries ||
            d.Principal.LogonType!=3 || d.Principal.RunLevel!=0 ||
            !(owner==WindowsIdentity.GetCurrent().User.Value || WindowsIdentity.GetCurrent().User.Equals(new NTAccount(owner).Translate(typeof(SecurityIdentifier)))) ||
            d.Actions.Count!=1 || d.Actions[1].Type!=0 ||
            !System.IO.Path.Combine(Environment.SystemDirectory,"cmd.exe").Equals((string)d.Actions[1].Path,StringComparison.OrdinalIgnoreCase) ||
            d.Actions[1].Arguments!="/d /c exit 0")
-            throw new InvalidOperationException("Kiểm tra lại cấu hình lịch trong Task Scheduler.");
+            throw new InvalidOperationException("Check the schedule settings in Task Scheduler.");
         return task;
     }
     public static bool DailyEnabled() {return DailyTask().Enabled;}
     public static void SetDailyEnabled(bool enabled) {
         dynamic task=DailyTask();
         task.Enabled=enabled;
-        if(DailyEnabled()!=enabled) throw new InvalidOperationException("Windows chưa cập nhật trạng thái lịch.");
+        if(DailyEnabled()!=enabled) throw new InvalidOperationException("Windows could not update the schedule.");
     }
-    public static DateTime DailyTime() {
-        return DateTime.Parse((string)DailyTask().Definition.Triggers[1].StartBoundary,CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal);
+    public static Schedule DailyTimes() {
+        dynamic triggers=DailyTask().Definition.Triggers;
+        var times=new Schedule(StringComparer.Ordinal);
+        for(int i=1;i<=triggers.Count;i++){
+            DateTime t=DateTime.Parse((string)triggers[i].StartBoundary,CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal);
+            times.Add(t.ToString("HH:mm",CultureInfo.InvariantCulture),(bool)triggers[i].Enabled);
+        }
+        return times;
     }
-    public static DateTime DailyNext() {return Lookup(DailyName).NextRunTime;}
-    public static void SaveDaily(DateTime choice) {
+    // NextRunTime có thể vẫn trỏ tới một trigger đã bỏ chọn.
+    public static DateTime DailyNext() {
+        dynamic triggers=DailyTask().Definition.Triggers;
+        DateTime now=DateTime.Now, earliest=DateTime.MaxValue;
+        for(int i=1;i<=triggers.Count;i++){
+            dynamic t=triggers[i];
+            if(!t.Enabled)continue;
+            DateTime start=DateTime.Parse((string)t.StartBoundary,CultureInfo.InvariantCulture,DateTimeStyles.AssumeLocal);
+            DateTime candidate=start>now?start:now.Date.Add(start.TimeOfDay);
+            if(candidate<=now)candidate=candidate.AddDays(1);
+            if(candidate<earliest)earliest=candidate;
+        }
+        return earliest==DateTime.MaxValue?DateTime.MinValue:earliest;
+    }
+    public static void SaveDaily(Schedule times) {
+        if(times.Count<1 || times.Count>32)throw new ArgumentException("Choose between 1 and 32 wake times.");
         dynamic task=DailyTask();
-        if(!task.Enabled) throw new InvalidOperationException("Hãy bật lịch trước khi đổi giờ.");
         dynamic d=task.Definition;
-        DateTime start=DateTime.Today.AddHours(choice.Hour).AddMinutes(choice.Minute);
-        if(start<=DateTime.Now) start=start.AddDays(1);
-        d.Triggers[1].StartBoundary=start.ToString("yyyy-MM-ddTHH:mm:sszzz",CultureInfo.InvariantCulture);
-        d.RegistrationInfo.Description="Wake from Sleep or Hibernate daily at "+start.ToString("HH:mm")+" on AC power.";
+        bool enabled=task.Enabled;
+        d.Triggers.Clear();
+        foreach(string part in times.Keys){
+            DateTime start=DateTime.ParseExact(part.Trim(),"HH:mm",CultureInfo.InvariantCulture);
+            if(start<=DateTime.Now) start=start.AddDays(1);
+            dynamic t=d.Triggers.Create(2);
+            t.DaysInterval=(short)1;
+            t.Enabled=times[part];
+            t.StartBoundary=start.ToString("yyyy-MM-ddTHH:mm:ss",CultureInfo.InvariantCulture);
+        }
+        d.Settings.Enabled=enabled;
+        d.RegistrationInfo.Description="WakeMe | Daily "+string.Join(", ",times.Where(x=>x.Value).Select(x=>x.Key))+" | AC only";
         root.RegisterTaskDefinition(DailyName,d,4,User,null,3,null);
-        if(DailyTime().TimeOfDay!=start.TimeOfDay || DailyNext()!=start)
-            throw new InvalidOperationException("Vui lòng kiểm tra giờ chạy trong Task Scheduler.");
+        if(!DailyTimes().SequenceEqual(times) || DailyEnabled()!=enabled)
+            throw new InvalidOperationException("Check the schedule in Task Scheduler.");
     }
     public static DateTime? Next() {
         dynamic task = Find();
@@ -79,11 +113,11 @@ public static class WakeTask {
         if (Find() == null) Save(null);
         if (Lookup(DailyName) != null) return;
         dynamic d = NewDefinition();
-        d.RegistrationInfo.Description = "WakeMe | Daily at 10:00 | AC only";
+        d.RegistrationInfo.Description = "WakeMe | Daily at 08:00 | AC only";
         d.Settings.Enabled = false;
         dynamic trigger = d.Triggers.Create(2);
         trigger.DaysInterval = (short)1;
-        trigger.StartBoundary = DateTime.Today.AddHours(10).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+        trigger.StartBoundary = DateTime.Today.AddHours(8).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
         trigger.Enabled = true;
         root.RegisterTaskDefinition(DailyName,d,2,User,null,3,null);
     }
@@ -106,7 +140,7 @@ public static class WakeTask {
         return d;
     }
     public static void Save(DateTime? when) {
-        if (when.HasValue && when.Value <= DateTime.Now) throw new ArgumentException("Hãy chọn thời gian trong tương lai.");
+        if (when.HasValue && when.Value <= DateTime.Now) throw new ArgumentException("Choose a future time.");
         bool exists = Find() != null;
         dynamic d = NewDefinition();
         d.RegistrationInfo.Description = Marker;
@@ -118,7 +152,7 @@ public static class WakeTask {
         root.RegisterTaskDefinition(Name,d,exists ? 4 : 2,User,null,3,null);
         DateTime? next = Next();
         if (when.HasValue != next.HasValue || (when.HasValue && Math.Abs((next.Value-when.Value).TotalSeconds)>1))
-            throw new Exception("Giờ chạy Windows ghi nhận khác giờ đã chọn. Kiểm tra Task Scheduler.");
+            throw new Exception("The scheduled time differs from your selection. Check Task Scheduler.");
     }
     public static DateTime After(int minutes) {
         if (minutes < 1 || minutes > 10080) throw new ArgumentOutOfRangeException("minutes");
@@ -126,18 +160,41 @@ public static class WakeTask {
     }
 }
 
+sealed class WakeSwitch : CheckBox {
+    public WakeSwitch(){
+        AutoCheck=false;
+        AutoSize=false;
+        DoubleBuffered=true;
+        Cursor=Cursors.Hand;
+        AccessibleName="Keep awake";
+    }
+    protected override void OnPaint(PaintEventArgs e){
+        var g=e.Graphics;
+        g.Clear(BackColor);
+        g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        int h=Height-8,w=2*h,x=Width-w-4,y=4;
+        Color track=!Enabled?Color.LightGray:Checked?Color.FromArgb(29,85,185):Color.FromArgb(127,142,161);
+        using(var brush=new SolidBrush(track)){
+            g.FillEllipse(brush,x,y,h,h);
+            g.FillEllipse(brush,x+w-h,y,h,h);
+            g.FillRectangle(brush,x+h/2,y,w-h,h);
+        }
+        g.FillEllipse(Brushes.White,Checked?x+w-h+3:x+3,y+3,h-6,h-6);
+        TextRenderer.DrawText(g,Checked?"On":"Off",Font,new Rectangle(0,0,x-8,Height),
+            ForeColor,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
+        if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,ClientRectangle);
+    }
+}
 class WakeForm : Form {
     readonly Color ink=Color.FromArgb(26,40,59), muted=Color.FromArgb(75,93,113), blue=Color.FromArgb(29,85,185);
-    ComboBox minutes=new ComboBox();
-    DateTimePicker clock=new DateTimePicker();
-    Label onceInfo,dailyInfo;
-    Button setOnce,cancel,saveDaily,toggleDaily;
+    Label onceInfo;
+    Button setOnce,timeButton;
+    readonly WakeSwitch toggleDaily=new WakeSwitch();
     bool dailyEnabled;
     Timer timer=new Timer();
     DateTime? active;
-    DateTime saved,next;
-    bool onceOk,dailyOk;
-    int Minutes {get {int n;return int.TryParse(minutes.Text,out n)&&n>=1&&n<=10080?n:0;}}
+    Schedule saved=new Schedule(StringComparer.Ordinal);
+    bool onceOk;
     Label Line(string text,int y,int h,bool heading=false) {
         var l=new Label{Text=text,Bounds=new Rectangle(22,y,398,h),ForeColor=heading?ink:muted,
             Font=new Font("Segoe UI",heading?17:14,heading?FontStyle.Bold:FontStyle.Regular,GraphicsUnit.Pixel),
@@ -156,103 +213,203 @@ class WakeForm : Form {
         };
         b.Click+=(s,e)=>action();Controls.Add(b);return b;
     }
-    void Heading(string title,string name,int y){
-        Line(title,y,26,true).Width=165;
-        var tag=Line(name,y,26);
-        tag.SetBounds(190,y,228,26);
-        tag.TextAlign=ContentAlignment.MiddleRight;
-        tag.Font=new Font("Segoe UI",12,GraphicsUnit.Pixel);
-    }
     void Divider(int y){Controls.Add(new Panel{Bounds=new Rectangle(24,y,392,1),BackColor=Color.FromArgb(223,229,237)});}
+    [DllImport("kernel32.dll")]
+    static extern uint SetThreadExecutionState(uint flags);
+    readonly WakeSwitch keepSwitch=new WakeSwitch();
+    Label keepInfo;
+    bool keepingAwake;
+    void Keep(bool start){
+        if(start && SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online)return;
+        if(SetThreadExecutionState(start?0x80000001u:0x80000000u)==0){
+            keepInfo.Text="Error";
+            return;
+        }
+        keepingAwake=start;
+        UpdateKeep();
+        UpdateOnce();
+    }
+    void UpdateKeep(){
+        bool ac=SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Online;
+        if(keepingAwake&&!ac){Keep(false);return;}
+        keepSwitch.Enabled=ac;
+        keepSwitch.Checked=keepingAwake;
+        keepInfo.Text=ac?"":"Plug in";
+    }
+    [DllImport("powrprof.dll")]
+    static extern uint PowerGetActiveScheme(IntPtr root,out IntPtr scheme);
+    [DllImport("powrprof.dll")]
+    static extern uint PowerReadACValueIndex(IntPtr root,IntPtr scheme,ref Guid group,ref Guid setting,out uint value);
+    static bool WakeTimersOn(){
+        IntPtr scheme;
+        if(PowerGetActiveScheme(IntPtr.Zero,out scheme)!=0)return false;
+        try{
+            Guid group=new Guid("238c9fa8-0aad-41ed-83f4-97be242c8f20");
+            Guid setting=new Guid("bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d");
+            uint value;
+            return PowerReadACValueIndex(IntPtr.Zero,scheme,ref group,ref setting,out value)==0 && value==1;
+        }finally{Marshal.FreeHGlobal(scheme);}
+    }
+    void QuickWake(){
+        if(keepingAwake || SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online)return;
+        DateTime? booked=null;
+        try{
+            if(!WakeTimersOn())throw new Exception("Enable wake timers for AC power in Windows Power Options.");
+            if(WakeTask.Next().HasValue)throw new Exception("A one-time wake is already scheduled. Wait until it runs.");
+            setOnce.Enabled=false;
+            DateTime target=WakeTask.After(1);
+            target=target.AddTicks(-(target.Ticks%TimeSpan.TicksPerSecond));
+            WakeTask.Save(target);
+            booked=target;
+            if(WakeTask.Next()!=target)throw new Exception("Windows could not confirm the wake time.");
+            onceInfo.Text="Wake at "+target.ToString("HH:mm:ss");
+            onceInfo.Refresh();
+            System.Threading.Thread.Sleep(700);
+            if(WakeTask.Next()!=target || target<=DateTime.Now.AddSeconds(10) ||
+               SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online || !WakeTimersOn())
+                throw new Exception("Check your schedule, wake timers and AC power.");
+            if(!Application.SetSuspendState(PowerState.Suspend,false,false))
+                throw new Exception("Windows could not enter sleep mode.");
+        }catch(Exception ex){
+            string message=ex.Message;
+            try{if(booked.HasValue && WakeTask.Next()==booked)WakeTask.Save(null);}
+            catch(Exception cleanup){message+="\n"+cleanup.Message;}
+            MessageBox.Show(message,"Quick Wake");
+        }finally{RefreshTask();}
+    }
+
     public WakeForm(){
         SuspendLayout();
         Text="WakeMe";StartPosition=FormStartPosition.CenterScreen;
         Font=new Font("Segoe UI",15,FontStyle.Regular,GraphicsUnit.Pixel);
         AutoScaleDimensions=new SizeF(96,96);AutoScaleMode=AutoScaleMode.Dpi;
-        ClientSize=new Size(440,292);BackColor=Color.White;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
+        ClientSize=new Size(440,184);BackColor=Color.White;FormBorderStyle=FormBorderStyle.FixedSingle;MaximizeBox=false;
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Heading("Một lần",WakeTask.Name,13);
-        minutes.Items.AddRange(new object[]{"1","3","5","15","30","60"});
-        minutes.Bounds=new Rectangle(24,50,80,30);minutes.MaxLength=5;minutes.SelectedIndex=0;minutes.AccessibleName="Số phút chờ";
-        Controls.Add(minutes);
-        Line("phút",48,29).SetBounds(110,48,54,29);
-        setOnce=Btn("Đặt hẹn",172,46,116,()=>Change(true));
-        cancel=Btn("Hủy hẹn",300,46,116,()=>Change(false));
-        onceInfo=Line("",85,28);
+        var title=Line("One-time wake",18,26,true);
+        title.Width=202;
+        onceInfo=Line("",30,22);
+        onceInfo.Width=204;
+        onceInfo.Visible=false;
+        onceInfo.TextChanged+=(s,e)=>{onceInfo.Visible=onceInfo.Text.Length>0;title.Top=onceInfo.Text.Length==0?18:4;};
+        setOnce=Btn("Quick Wake",230,13,138,QuickWake);
+        setOnce.TabStop=false;
+        setOnce.Enabled=false;
+        Divider(62);
+        Line("Daily schedule",80,26,true).Width=143;
+        timeButton=Btn("--:--",169,76,102,EditTime);
+        timeButton.BackColor=Color.FromArgb(234,242,255);
+        timeButton.ForeColor=blue;
+        timeButton.Font=new Font("Segoe UI",17,FontStyle.Bold,GraphicsUnit.Pixel);
+        timeButton.FlatAppearance.MouseOverBackColor=Color.FromArgb(215,231,255);
+        timeButton.FlatAppearance.MouseDownBackColor=Color.FromArgb(197,219,255);
+        timeButton.AccessibleName="Edit daily wake time";
+        toggleDaily.Bounds=new Rectangle(277,75,143,36);
+        toggleDaily.ForeColor=ink;
+        toggleDaily.AccessibleName="Daily schedule";
+        toggleDaily.Click+=(s,e)=>ToggleDaily();
+        Controls.Add(toggleDaily);
         Divider(124);
-        Heading("Hằng ngày",WakeTask.DailyName,136);
-        clock.Format=DateTimePickerFormat.Custom;clock.CustomFormat="HH:mm";clock.ShowUpDown=true;
-        clock.Bounds=new Rectangle(24,173,130,30);clock.AccessibleName="Giờ đánh thức hằng ngày";
-        Controls.Add(clock);
-        saveDaily=Btn("Lưu giờ",172,169,116,SaveClock);
-        toggleDaily=Btn("Tắt lịch",300,169,116,ToggleDaily);
-        dailyInfo=Line("",208,28);
-        Divider(247);
-        var scheduler=Btn("\uE823",380,252,36,()=>{
+        Line("Keep awake",141,26,true).Width=148;
+        keepInfo=Line("",141,26);
+        keepInfo.SetBounds(172,141,80,26);
+        keepSwitch.Bounds=new Rectangle(277,136,143,36);
+        keepSwitch.ForeColor=ink;
+        keepSwitch.Click+=(s,e)=>Keep(!keepingAwake);
+        Controls.Add(keepSwitch);
+        UpdateKeep();
+        FormClosed+=(s,e)=>{timer.Stop();if(keepingAwake)SetThreadExecutionState(0x80000000u);};
+
+        var scheduler=Btn("\uE823",380,13,36,()=>{
             try{System.Diagnostics.Process.Start(System.IO.Path.Combine(Environment.SystemDirectory,"taskschd.msc"));}
             catch(Exception ex){MessageBox.Show(ex.Message,"Task Scheduler");}
         });
         scheduler.Font=new Font("Segoe MDL2 Assets",19,GraphicsUnit.Pixel);
-        scheduler.AccessibleName="Mở Task Scheduler";
+        scheduler.AccessibleName="Open Task Scheduler";
         var tip=new ToolTip();
+        tip.SetToolTip(timeButton,"Change daily wake time");
+        tip.SetToolTip(setOnce,"Sleep now and automatically wake up in 1 minute.");
+        tip.SetToolTip(keepSwitch,"Stay awake until you turn this off, unplug or exit WakeMe.");
         tip.SetToolTip(scheduler,scheduler.AccessibleName);
         Disposed+=(s,e)=>tip.Dispose();
-        minutes.TextChanged+=(s,e)=>UpdateOnce();
-        minutes.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;setOnce.PerformClick();}};
-        clock.ValueChanged+=(s,e)=>UpdateDaily();
-        clock.KeyDown+=(s,e)=>{if(e.KeyCode==Keys.Enter){e.SuppressKeyPress=true;saveDaily.PerformClick();}};
-        Activated+=(s,e)=>{RefreshTask();RefreshClock(false);};
+        Activated+=(s,e)=>{RefreshTask();RefreshClock();};
         timer.Interval=1000;
         timer.Tick+=(s,e)=>{
+            UpdateKeep();
             if(active.HasValue&&active<=DateTime.Now)RefreshTask();else UpdateOnce();
-            if(dailyOk && dailyEnabled && next<=DateTime.Now)RefreshClock(false);
         };
-        Shown+=(s,e)=>{RefreshTask();RefreshClock(true);timer.Start();};
+        Shown+=(s,e)=>{RefreshTask();RefreshClock();timer.Start();};
         ResumeLayout();
     }
     void UpdateOnce(){
         bool ac=SystemInformation.PowerStatus.PowerLineStatus==PowerLineStatus.Online;
-        setOnce.Enabled=onceOk&&ac&&Minutes>0;cancel.Enabled=onceOk&&active.HasValue;
-        setOnce.Text=active.HasValue?"Đổi hẹn":"Đặt hẹn";
-        onceInfo.Text=!onceOk?"Không đọc được lịch một lần.":active.HasValue?"Đã hẹn lúc "+active.Value.ToString("HH:mm:ss  ·  dd/MM"):
-            !ac?"Cắm sạc để đặt hẹn.":Minutes==0?"Nhập từ 1 đến 10.080 phút.":"Nếu đặt bây giờ, máy sẽ thức lúc "+WakeTask.After(Minutes).ToString("HH:mm:ss");
+        setOnce.Enabled=onceOk&&ac&&!active.HasValue&&!keepingAwake;
+        onceInfo.Text=!onceOk?"Schedule unavailable":active.HasValue?"Wake at "+active.Value.ToString("HH:mm:ss"):
+            !ac?"Plug in to use sleep":keepingAwake?"Keep awake is on":
+            "";
     }
     void RefreshTask(){
         try{active=WakeTask.Next();onceOk=true;}catch{active=null;onceOk=false;}
         UpdateOnce();
     }
-    void Change(bool set){
+    void RefreshClock(){
         try{
-            if(set && (Minutes==0 || SystemInformation.PowerStatus.PowerLineStatus!=PowerLineStatus.Online))return;
-            WakeTask.Save(set?(DateTime?)WakeTask.After(Minutes):null);
-        }catch(Exception ex){MessageBox.Show(ex.Message,"WakeMe");}
-        RefreshTask();
-    }
-    void UpdateDaily(){
-        clock.Enabled=dailyOk&&dailyEnabled;
-        saveDaily.Enabled=clock.Enabled&&clock.Value.TimeOfDay!=saved.TimeOfDay;
-        toggleDaily.Enabled=dailyOk;
-        toggleDaily.Text=!dailyOk?"Bật / Tắt":dailyEnabled?"Tắt lịch":"Bật lịch";
-        dailyInfo.Text=!dailyOk?"Không đọc được lịch hằng ngày.":dailyEnabled?
-            "Đang bật  ·  Lần tới "+next.ToString("HH:mm  ·  dd/MM/yyyy"):"Đã tắt  ·  Giờ đã lưu "+saved.ToString("HH:mm");
+            saved=WakeTask.DailyTimes();
+            dailyEnabled=WakeTask.DailyEnabled() && saved.Values.Any(v=>v);
+            timeButton.Text=saved.Count==1?saved.Keys.First():"Multiple";
+            timeButton.Enabled=toggleDaily.Enabled=true;
+            toggleDaily.Checked=dailyEnabled;
+        }catch{
+            timeButton.Enabled=toggleDaily.Enabled=false;
+            timeButton.Text="--:--";
+            toggleDaily.Checked=false;
+        }
     }
     void ToggleDaily(){
-        try{WakeTask.SetDailyEnabled(!dailyEnabled);}
-        catch(Exception ex){MessageBox.Show(ex.Message,"WakeMe");}
-        RefreshClock(false);
-    }
-    void RefreshClock(bool reset){
-        bool dirty=dailyOk&&saveDaily.Enabled;
         try{
-            saved=WakeTask.DailyTime();dailyEnabled=WakeTask.DailyEnabled();
-            if(dailyEnabled)next=WakeTask.DailyNext();
-            dailyOk=true;if(reset||!dirty||!dailyEnabled)clock.Value=saved;
-        }catch{dailyOk=false;}
-        UpdateDaily();
+            if(!dailyEnabled&&!saved.Values.Any(v=>v)){
+                if(saved.Count!=1||!saved.SequenceEqual(WakeTask.DailyTimes()))
+                    throw new Exception("Review your wake times in Task Scheduler.");
+                WakeTask.SaveDaily(new Schedule{{saved.Keys.First(),true}});
+            }
+            WakeTask.SetDailyEnabled(!dailyEnabled);
+        }catch(Exception ex){MessageBox.Show(ex.Message,"WakeMe");}
+        RefreshClock();
     }
-    void SaveClock(){
-        try{WakeTask.SaveDaily(clock.Value);RefreshClock(true);}
-        catch(Exception ex){MessageBox.Show(ex.Message,"WakeMe");RefreshClock(false);}
+    ComboBox Choice(int x,int count,int selected,string label){
+        var box=new ComboBox{Bounds=new Rectangle(x,20,92,32),DropDownStyle=ComboBoxStyle.DropDownList,
+            Font=new Font("Segoe UI",18,GraphicsUnit.Pixel),AccessibleName=label,MaxDropDownItems=10};
+        for(int i=0;i<count;i++)box.Items.Add(i.ToString("00",CultureInfo.InvariantCulture));
+        box.SelectedIndex=selected;
+        return box;
+    }
+    void EditTime(){
+        if(saved.Count!=1){
+            MessageBox.Show("Multiple times are configured. Review them in Task Scheduler.","WakeMe");
+            return;
+        }
+        Schedule original=saved;
+        var parts=original.Keys.First().Split(':');
+        using(var dialog=new Form{Text="Daily wake time",StartPosition=FormStartPosition.CenterParent,
+            ClientSize=new Size(254,116),BackColor=Color.White,Font=Font,ShowInTaskbar=false,
+            FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false}){
+            var hours=Choice(20,24,int.Parse(parts[0]),"Hours");
+            var minutes=Choice(142,60,int.Parse(parts[1]),"Minutes");
+            var save=new Button{Text="Save",Bounds=new Rectangle(130,66,104,34),DialogResult=DialogResult.OK,
+                FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=blue};
+            var cancel=new Button{Text="Cancel",Bounds=new Rectangle(20,66,102,34),DialogResult=DialogResult.Cancel};
+            dialog.Controls.AddRange(new Control[]{hours,minutes,new Label{Text=":",Bounds=new Rectangle(112,19,30,30),
+                TextAlign=ContentAlignment.MiddleCenter},save,cancel});
+            dialog.AcceptButton=save;
+            dialog.CancelButton=cancel;
+            if(dialog.ShowDialog(this)==DialogResult.OK)SaveTime(original,hours.Text+":"+minutes.Text);
+        }
+    }
+    void SaveTime(Schedule original,string time){
+        try{
+            if(!original.SequenceEqual(WakeTask.DailyTimes()))throw new Exception("Schedule changed. Please try again.");
+            if(!original.ContainsKey(time))WakeTask.SaveDaily(new Schedule{{time,original.Values.First()}});
+        }catch(Exception ex){MessageBox.Show(ex.Message,"WakeMe");}
+        RefreshClock();
     }
     [STAThread] static void Main(){
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
